@@ -1,0 +1,1774 @@
+# Document RAG Backend with Conversational Interview Booking
+
+## 1. Project Overview
+
+### Project Name
+Document RAG Backend
+
+### Project Description
+
+The objective of this project is to develop a modular backend application using FastAPI that allows users to upload documents, ask questions about their contents through a conversational interface, and book interviews using natural-language interaction.
+
+The application will have two main REST APIs:
+
+1. Document Ingestion API
+2. Conversational RAG API
+
+The interview booking functionality will be integrated into the Conversational RAG API rather than being implemented as a separate API.
+
+The application will not include a frontend or user interface. All endpoints will be tested using Postman.
+
+The project will demonstrate practical implementation of document processing, embeddings, vector databases, Retrieval-Augmented Generation (RAG), conversational memory, LLM-based information extraction and relational database operations.
+
+The implementation should follow clean coding practices, modular architecture, Python type annotations and proper request/response validation without introducing unnecessary architectural complexity.
+
+---
+
+# 2. Real-World Use Case
+
+Imagine a company wants to develop an internal AI assistant.
+
+The company has several documents containing information about:
+
+- Company history.
+- Departments.
+- Job descriptions.
+- Employee policies.
+- Interview procedures.
+- Recruitment information.
+- Frequently asked questions.
+
+Currently, employees and applicants must manually search through these documents to find information.
+
+We want to develop an AI assistant that can answer questions based on the uploaded documents.
+
+### Example: Document Question Answering
+
+User: What qualifications are required for a Java developer position?
+
+AI Assistant: According to the uploaded job description, candidates should have a bachelor's degree in computer science or a related field, knowledge of Java and Spring Boot, and familiarity with relational databases.
+
+User: What about the experience requirement?
+
+AI Assistant: The job description specifies that fresh graduates can apply.
+
+The second question depends on the previous conversation. Therefore, the application must maintain conversation history.
+
+### Example: Interview Booking
+
+User: I also want to book an interview.
+
+AI Assistant: Sure. May I have your name?
+
+User: Ankit Kumar Yadav.
+
+AI Assistant: What is your email address?
+
+User: ankit@example.com.
+
+AI Assistant: Which date and time would you prefer?
+
+User: December 28 at 11 AM.
+
+AI Assistant: Please confirm your interview booking details.
+
+After the user confirms, the application validates the information and saves the booking in PostgreSQL.
+
+This demonstrates the two major capabilities of the application:
+
+1. Document-based conversational question answering.
+2. Conversational interview booking.
+
+---
+
+# 3. Technology Stack
+
+The project will use the following technologies.
+
+## 3.1 Python
+
+Python will be used to implement the entire backend, including:
+
+- API logic.
+- Document processing.
+- Text extraction.
+- Chunking.
+- Embedding generation.
+- Vector retrieval.
+- RAG pipeline.
+- LLM integration.
+- Booking validation.
+- Database operations.
+
+## 3.2 FastAPI
+
+FastAPI will be the backend REST API framework.
+
+Responsibilities:
+
+- Expose the two REST APIs.
+- Handle HTTP requests and responses.
+- Validate incoming requests.
+- Handle file uploads.
+- Integrate Pydantic schemas.
+- Register API routes.
+- Manage dependencies and application lifecycle.
+
+## 3.3 PostgreSQL
+
+PostgreSQL will store structured and persistent information.
+
+It will contain two primary tables:
+
+1. Documents
+2. Bookings
+
+The Documents table will store metadata about uploaded documents.
+
+The Bookings table will store confirmed interview booking information.
+
+SQLAlchemy will be used as the ORM for interacting with PostgreSQL.
+
+## 3.4 Qdrant
+
+Qdrant will be used as the vector database.
+
+Responsibilities:
+
+- Store document embeddings.
+- Store the original text corresponding to each embedding.
+- Store document-related metadata as payload.
+- Perform semantic similarity searches.
+- Retrieve relevant document chunks when a user asks a question.
+
+We will use one Qdrant collection named `documents`.
+
+## 3.5 Redis
+
+Redis will be used for temporary conversational memory.
+
+Responsibilities:
+
+- Store chat history.
+- Maintain separate conversation sessions.
+- Retrieve previous messages.
+- Support multi-turn conversations.
+- Store temporary interview booking information.
+- Maintain booking progress until confirmation.
+
+We will use Redis keys such as:
+
+- `chat:{session_id}`
+- `booking:{session_id}`
+
+Conversation history will have a configurable expiration time, initially 24 hours.
+
+## 3.6 Sentence Transformers
+
+Sentence Transformers will generate text embeddings.
+
+We will initially use:
+
+`sentence-transformers/all-MiniLM-L6-v2`
+
+This model converts text into 384-dimensional numerical vectors.
+
+It will be used for both:
+
+- Document chunk embeddings during ingestion.
+- User question embeddings during retrieval.
+
+The same embedding model must be used for document ingestion and query processing.
+
+Embedding generation will run locally on the machine.
+
+CPU inference will be sufficient for the initial implementation.
+
+## 3.7 Google Gemini
+
+Gemini will be used as the Large Language Model.
+
+Responsibilities:
+
+- Generate answers using retrieved document context.
+- Understand conversational context.
+- Rewrite context-dependent questions into standalone search queries when necessary.
+- Identify booking intent.
+- Extract structured booking information from natural-language messages.
+
+We will use Gemini through the Google GenAI Python SDK.
+
+The model name will be configurable through environment variables.
+
+## 3.8 PyMuPDF
+
+PyMuPDF will extract text from PDF documents.
+
+For TXT documents, normal Python file reading will be sufficient.
+
+## 3.9 LangChain Text Splitters
+
+We will use only the text-splitting utility from LangChain.
+
+Specifically, we will use `RecursiveCharacterTextSplitter` for recursive chunking.
+
+We will not use:
+
+- RetrievalQAChain.
+- Prebuilt RAG chains.
+- FAISS.
+- Chroma.
+- A complete LangChain RAG pipeline.
+
+The retrieval, context construction and LLM generation logic will be implemented manually.
+
+## 3.10 Docker
+
+Docker Compose will run the following services locally:
+
+- PostgreSQL.
+- Redis.
+- Qdrant.
+
+There is no need to install these services separately on Windows.
+
+---
+
+# 4. Overall Application Architecture
+
+The application will follow a simple layered architecture.
+
+Client (Postman / HTTP Client)
+        |
+        v
+FastAPI Application
+        |
+        |-----------------------------|
+        |                             |
+        v                             v
+Document API                     Chat API
+        |                             |
+        v                             v
+Document Service                  RAG Service
+                                      |
+                                      v
+                                Booking Service
+        |
+        v
+Storage Layer
+        |
+        |-----------------------------|
+        |              |              |
+        v              v              v
+     Qdrant        PostgreSQL       Redis
+
+### Storage Responsibilities
+
+PostgreSQL:
+- Document metadata.
+- Confirmed interview bookings.
+
+Qdrant:
+- Document embeddings.
+- Original document chunks.
+- Document identifiers and chunk metadata.
+
+Redis:
+- Conversation history.
+- Temporary booking state.
+
+Each storage system has a different responsibility.
+
+---
+
+# 5. Final Project Structure
+
+The project will use a simplified structure containing approximately 12 application Python files.
+
+document-rag-backend/
+│
+├── app/
+│   ├── __init__.py
+│   ├── main.py
+│   ├── config.py
+│   ├── database.py
+│   ├── models.py
+│   ├── schemas.py
+│   ├── prompts.py
+│   │
+│   ├── routes/
+│   │   ├── __init__.py
+│   │   ├── documents.py
+│   │   └── chat.py
+│   │
+│   └── services/
+│       ├── __init__.py
+│       ├── document_service.py
+│       ├── rag_service.py
+│       └── booking_service.py
+│
+├── tests/
+│   ├── test_documents.py
+│   └── test_chat.py
+│
+├── uploads/
+│   └── .gitkeep
+│
+├── .env
+├── .env.example
+├── .gitignore
+├── requirements.txt
+├── docker-compose.yml
+└── README.md
+
+---
+
+# 6. File Responsibilities
+
+## 6.1 app/main.py
+
+This is the main entry point of the FastAPI application.
+
+Responsibilities:
+
+- Initialize the FastAPI application.
+- Register document and chat routers.
+- Configure the application lifecycle.
+- Initialize and close external connections where appropriate.
+- Provide a health-check endpoint.
+- Configure common exception handling if necessary.
+
+The main application file should not contain document processing or RAG business logic.
+
+Example router registration:
+
+    app.include_router(
+        documents.router,
+        prefix="/api/v1/documents"
+    )
+
+    app.include_router(
+        chat.router,
+        prefix="/api/v1"
+    )
+
+## 6.2 app/config.py
+
+This file manages application configuration.
+
+It will use Pydantic Settings to load configuration from `.env`.
+
+Configuration values will include:
+
+- APP_NAME
+- DATABASE_URL
+- REDIS_URL
+- QDRANT_URL
+- QDRANT_API_KEY
+- GEMINI_API_KEY
+- GEMINI_MODEL
+- EMBEDDING_MODEL
+- CHUNK_SIZE
+- CHUNK_OVERLAP
+- TOP_K
+- MAX_FILE_SIZE
+
+Credentials and configuration values should not be hardcoded throughout the application.
+
+## 6.3 app/database.py
+
+This file manages connections to the three storage systems.
+
+PostgreSQL:
+- SQLAlchemy engine.
+- Session factory.
+- Database session dependency.
+
+Redis:
+- Redis client.
+- Connection initialization.
+- Redis access for chat history and booking state.
+
+Qdrant:
+- Qdrant client initialization.
+- Collection setup.
+- Vector database connection.
+
+Redis and Qdrant are not SQL databases, so SQLAlchemy will only be used for PostgreSQL.
+
+## 6.4 app/models.py
+
+This file contains SQLAlchemy database models.
+
+Initially, we need only two models:
+
+1. Document
+2. Booking
+
+The Document model represents uploaded document metadata.
+
+The Booking model represents confirmed interview bookings.
+
+## 6.5 app/schemas.py
+
+This file contains Pydantic request and response schemas.
+
+Schemas will include:
+
+- ChatRequest.
+- ChatResponse.
+- DocumentUploadResponse.
+- BookingData.
+- Booking extraction result.
+- Booking validation data.
+
+We will use proper Python types such as:
+
+- str
+- int
+- date
+- time
+- datetime
+- EmailStr
+
+Schemas will validate incoming data and define predictable API responses.
+
+## 6.6 app/prompts.py
+
+This file contains the prompts used by Gemini.
+
+Initially, we need two main prompt templates:
+
+1. RAG system prompt.
+2. Booking extraction prompt.
+
+The RAG prompt will instruct Gemini to answer using retrieved document context and avoid inventing information.
+
+The booking prompt will instruct Gemini to identify booking intent and extract structured booking information.
+
+Keeping prompts separate from business logic will make the application easier to maintain.
+
+---
+
+# 7. Document Ingestion API
+
+The first API will allow users to upload PDF and TXT documents.
+
+## 7.1 Endpoint
+
+Method: POST
+
+Endpoint:
+
+`/api/v1/documents/upload`
+
+Content-Type:
+
+`multipart/form-data`
+
+Request parameters:
+
+| Parameter | Type | Required |
+|---|---|---|
+| file | PDF/TXT file | Yes |
+| chunking_strategy | String | Yes |
+
+Supported chunking strategies:
+
+- fixed
+- recursive
+
+Example request:
+
+    file: company.pdf
+    chunking_strategy: recursive
+
+Example response:
+
+    {
+        "document_id": "doc_123",
+        "filename": "company.pdf",
+        "total_chunks": 25,
+        "chunking_strategy": "recursive",
+        "status": "success"
+    }
+
+## 7.2 Document Ingestion Workflow
+
+The ingestion process will follow these steps.
+
+### Step 1: Receive the uploaded file
+
+FastAPI receives the document using `UploadFile`.
+
+Validate:
+
+- File extension.
+- File size.
+- Whether the document is empty.
+- Whether the document contains readable text.
+
+Only PDF and TXT files will be supported.
+
+### Step 2: Extract text
+
+For PDF:
+
+Use PyMuPDF to extract text page by page.
+
+For TXT:
+
+Use Python file reading with an appropriate text encoding.
+
+Example extracted text:
+
+    Our company was established in 2015.
+
+    We provide software development services.
+
+    Our main technologies include Java and Python.
+
+### Step 3: Apply chunking
+
+The extracted text must be divided into smaller pieces called chunks.
+
+The application will support two chunking strategies.
+
+#### Strategy A: Fixed-Size Chunking
+
+This strategy divides text according to a predefined character size.
+
+Example configuration:
+
+- Chunk size: 500 characters.
+- Overlap: 100 characters.
+
+If the original document contains 1,200 characters:
+
+Chunk 1:
+Characters 0–499.
+
+Chunk 2:
+Characters 400–899.
+
+Chunk 3:
+Characters 800–1199.
+
+The overlap preserves some context between neighboring chunks.
+
+Advantages:
+
+- Simple to implement.
+- Predictable chunk sizes.
+- Easy to configure.
+
+Disadvantages:
+
+- May split sentences.
+- May split paragraphs.
+- May separate related information.
+
+#### Strategy B: Recursive Character Chunking
+
+This strategy attempts to preserve meaningful text boundaries.
+
+It tries separators in the following order:
+
+1. Paragraph breaks (`\n\n`).
+2. New lines (`\n`).
+3. Spaces (` `).
+4. Individual characters as a last resort.
+
+We will use `RecursiveCharacterTextSplitter`.
+
+Advantages:
+
+- Better preservation of paragraphs.
+- More meaningful text chunks.
+- Reduces unnecessary sentence splitting.
+
+Disadvantages:
+
+- Chunk sizes may not be completely uniform.
+- Slightly more complex than fixed-size chunking.
+
+The user will select the strategy when uploading a document.
+
+### Step 4: Generate Embeddings
+
+After chunking, every chunk must be converted into a numerical vector.
+
+We will use:
+
+`sentence-transformers/all-MiniLM-L6-v2`
+
+Example:
+
+Input:
+
+    The employee can take 18 days of annual leave.
+
+Output:
+
+    [0.21, -0.43, 0.78, 0.12, ...]
+
+The actual embedding contains 384 numerical values.
+
+Embeddings represent semantic information about the text.
+
+This allows the application to find related information even when the user's wording differs from the original document.
+
+Example:
+
+Document:
+
+    The employee can take 18 days of annual leave.
+
+User question:
+
+    How many vacation days do workers receive?
+
+Although the wording is different, their semantic meaning is similar.
+
+### Step 5: Store Embeddings in Qdrant
+
+We will create one Qdrant collection:
+
+`documents`
+
+Each document chunk will be stored as a Qdrant point.
+
+Each point will contain:
+
+- Unique point ID.
+- Embedding vector.
+- Original text.
+- Document ID.
+- Filename.
+- Chunk index.
+
+Example payload:
+
+    {
+        "document_id": "doc_123",
+        "filename": "company.pdf",
+        "chunk_index": 0,
+        "text": "Our company was established in 2015."
+    }
+
+The embedding vector will be stored separately from the payload as part of the Qdrant point.
+
+The original text is stored because the RAG system needs the retrieved content when generating answers.
+
+### Step 6: Store Metadata in PostgreSQL
+
+We will save the document's metadata in PostgreSQL.
+
+The embeddings themselves will not be stored in PostgreSQL.
+
+### Step 7: Return the API response
+
+Once vector storage and metadata storage succeed, the API returns a success response.
+
+The document is now available for semantic search.
+
+## 7.3 document_service.py
+
+This service will contain the complete document ingestion logic.
+
+It will have separate functions for:
+
+- File validation.
+- PDF extraction.
+- TXT extraction.
+- Fixed-size chunking.
+- Recursive chunking.
+- Embedding generation.
+- Qdrant vector insertion.
+- PostgreSQL metadata persistence.
+- Document ingestion orchestration.
+
+Possible function organization:
+
+    def extract_text(...):
+        ...
+
+    def fixed_chunking(...):
+        ...
+
+    def recursive_chunking(...):
+        ...
+
+    def generate_embeddings(...):
+        ...
+
+    def store_vectors(...):
+        ...
+
+    def ingest_document(...):
+        ...
+
+These functions will be grouped in one service file to keep the project compact without combining everything into one large function.
+
+---
+
+# 8. Conversational RAG API
+
+The second API will allow users to ask questions about uploaded documents.
+
+It will also handle interview booking requests.
+
+## 8.1 Endpoint
+
+Method: POST
+
+Endpoint:
+
+`/api/v1/chat`
+
+Example request:
+
+    {
+        "session_id": "session_123",
+        "message": "What services does the company provide?"
+    }
+
+Example response:
+
+    {
+        "session_id": "session_123",
+        "response": "The company provides software development services.",
+        "intent": "rag"
+    }
+
+The session ID identifies the conversation.
+
+The same session ID must be used for subsequent messages in the same conversation.
+
+## 8.2 Complete RAG Workflow
+
+The conversational RAG pipeline will perform the following operations.
+
+### Step 1: Receive User Message
+
+FastAPI receives:
+
+- Session ID.
+- User message.
+
+### Step 2: Retrieve Conversation History
+
+The application retrieves previous messages from Redis.
+
+This helps the system understand follow-up questions.
+
+### Step 3: Identify the User's Intent
+
+The application checks whether the user is already in an active booking conversation.
+
+If a booking is active, the message should be processed as a booking continuation.
+
+Otherwise, Gemini will help classify the message as either:
+
+- RAG question.
+- New booking request.
+
+### Step 4: Generate Query Embedding
+
+For a RAG question, the application converts the user's question into an embedding using the same Sentence Transformer model used during document ingestion.
+
+### Step 5: Search Qdrant
+
+The query embedding is sent to Qdrant.
+
+Qdrant compares the query vector with stored document vectors and returns the most relevant chunks.
+
+We will initially retrieve the top 3–5 relevant chunks, configurable through `TOP_K`.
+
+Example retrieved chunks:
+
+    Retrieved chunk 1:
+    Employees receive 18 days of annual leave.
+
+    Retrieved chunk 2:
+    Unused annual leave may be carried forward,
+    subject to company policy.
+
+### Step 6: Construct Context
+
+The retrieved chunks are combined into a context string.
+
+### Step 7: Construct the LLM Prompt
+
+The prompt will contain:
+
+- System instructions.
+- Relevant conversation history.
+- Retrieved document context.
+- Current user question.
+
+### Step 8: Generate Response Using Gemini
+
+The prompt is sent to Gemini.
+
+Gemini generates a natural-language answer based on the retrieved information.
+
+The system should instruct Gemini to avoid inventing facts that are not supported by the provided document context.
+
+### Step 9: Save Conversation History
+
+The user's message and assistant's response are saved in Redis.
+
+### Step 10: Return Response
+
+FastAPI returns the generated answer.
+
+---
+
+# 9. Custom RAG Implementation
+
+The assignment explicitly requires:
+
+"Custom RAG (no RetrievalQAChain)."
+
+Therefore, we will implement the retrieval and generation pipeline ourselves.
+
+We will not use a prebuilt RAG chain.
+
+The custom RAG implementation will contain five main operations.
+
+### Operation 1: Query Embedding
+
+Convert the user's question into a vector using Sentence Transformers.
+
+### Operation 2: Vector Search
+
+Send the vector to Qdrant.
+
+Retrieve the most semantically similar document chunks.
+
+### Operation 3: Context Construction
+
+Combine the retrieved text chunks into a context string.
+
+### Operation 4: Prompt Construction
+
+Construct a prompt containing:
+
+- System instructions.
+- Conversation history.
+- Retrieved context.
+- User question.
+
+### Operation 5: LLM Generation
+
+Send the prompt to Gemini and receive the generated answer.
+
+The RAG pipeline should not rely solely on the LLM's general knowledge.
+
+Its primary purpose is to generate answers grounded in uploaded documents.
+
+If no sufficiently relevant information is available, the application should communicate that the answer cannot be found in the uploaded documents.
+
+---
+
+# 10. Redis: Conversational Memory
+
+The assignment specifically requires Redis for chat memory.
+
+An LLM does not automatically remember previous independent API requests.
+
+Each HTTP request is generally independent.
+
+Therefore, we need to store conversation history.
+
+## 10.1 Session IDs
+
+Every conversation will have a unique session ID.
+
+Examples:
+
+- session_001
+- session_002
+- session_003
+
+Each session will have separate conversation history.
+
+Redis key:
+
+`chat:session_001`
+
+## 10.2 Redis Data Structure
+
+We can use a Redis list to store messages.
+
+Example:
+
+    KEY: chat:session_001
+
+    VALUE:
+
+    [
+        {
+            "role": "user",
+            "content": "What is the leave policy?"
+        },
+        {
+            "role": "assistant",
+            "content": "Employees receive 18 days of leave."
+        },
+        {
+            "role": "user",
+            "content": "Can I carry them forward?"
+        }
+    ]
+
+Whenever a new message arrives:
+
+1. Retrieve previous messages.
+2. Use them as conversational context.
+3. Generate the response.
+4. Store the new user message.
+5. Store the assistant response.
+
+We will limit the amount of retained history, initially to approximately 10–20 recent messages, and use a configurable expiration time such as 24 hours.
+
+## 10.3 Conversation Memory vs RAG Retrieval
+
+These are separate concepts.
+
+Conversation Memory:
+
+- Uses Redis.
+- Stores previous messages.
+- Helps understand follow-up questions.
+- Maintains conversational context.
+
+RAG Retrieval:
+
+- Uses Qdrant.
+- Searches uploaded documents.
+- Finds relevant information.
+- Supplies document context to the LLM.
+
+Both are necessary for the conversational RAG application.
+
+## 10.4 Query Contextualization
+
+Conversation history alone does not make a follow-up question suitable for semantic search.
+
+Example:
+
+User:
+
+    What is the company's leave policy?
+
+Assistant:
+
+    Employees receive 18 days of annual leave.
+
+User:
+
+    Can I carry them forward?
+
+The third question depends on previous context.
+
+We should rewrite it into a standalone search query:
+
+    Can employees carry forward unused annual leave?
+
+Gemini can perform this contextual question rewriting using conversation history.
+
+The rewritten question is then embedded and searched in Qdrant.
+
+This operation is called query contextualization.
+
+It is part of our custom RAG pipeline and does not require another framework.
+
+---
+
+# 11. Interview Booking Through Conversation
+
+Interview booking will be implemented inside the Conversational RAG API.
+
+The user should be able to provide booking information naturally through multiple messages.
+
+## 11.1 Required Booking Fields
+
+The application must collect:
+
+| Field | Example |
+|---|---|
+| Name | Ankit Kumar Yadav |
+| Email | ankit@example.com |
+| Date | 2026-12-28 |
+| Time | 11:00 AM |
+
+All four fields must be collected and validated before the booking can be saved.
+
+## 11.2 Booking Intent Detection
+
+Example user message:
+
+"I want to schedule an interview."
+
+Gemini receives the message with instructions to identify the intent and extract booking information.
+
+Example structured output:
+
+    {
+        "intent": "booking",
+        "name": null,
+        "email": null,
+        "date": null,
+        "time": null
+    }
+
+The backend recognizes that the user wants to book an interview but has not provided the required information.
+
+It then asks the user for the missing details.
+
+We will use Gemini's structured output functionality to obtain predictable JSON rather than relying on manually parsing arbitrary natural-language responses.
+
+## 11.3 Booking State Management
+
+Booking information may arrive across several messages.
+
+We will maintain temporary booking state in Redis.
+
+Redis key:
+
+`booking:session_001`
+
+Example value:
+
+    {
+        "name": "Ankit Kumar Yadav",
+        "email": "ankit@example.com",
+        "date": "2026-12-28",
+        "time": "11:00",
+        "status": "awaiting_confirmation"
+    }
+
+Booking states:
+
+1. EMPTY
+   - No booking information collected.
+
+2. COLLECTING
+   - Some booking details have been received.
+   - The application asks for missing information.
+
+3. AWAITING_CONFIRMATION
+   - All four fields have been collected and validated.
+   - The application displays the details and asks the user to confirm.
+
+4. CONFIRMED
+   - The user confirms.
+   - The booking is saved in PostgreSQL.
+
+## 11.4 Example Multi-Turn Booking
+
+User:
+
+    I want to book an interview.
+
+Assistant:
+
+    Sure. May I have your full name?
+
+User:
+
+    Ankit Kumar Yadav.
+
+Assistant:
+
+    What is your email address?
+
+User:
+
+    ankit@example.com.
+
+Assistant:
+
+    Which date and time would you prefer?
+
+User:
+
+    December 28 at 11 AM.
+
+Assistant:
+
+    Please confirm the following details:
+
+    Name: Ankit Kumar Yadav
+    Email: ankit@example.com
+    Date: 2026-12-28
+    Time: 11:00 AM
+
+    Should I confirm this booking?
+
+User:
+
+    Yes, confirm it.
+
+Assistant:
+
+    Your interview has been booked successfully.
+
+## 11.5 Merging Booking Information
+
+The application must merge newly extracted information with previously collected booking details.
+
+For example:
+
+First message:
+
+    My name is Ankit.
+
+Second message:
+
+    My email is ankit@example.com.
+
+Third message:
+
+    December 28 at 11 AM.
+
+The application should retain the name and email when processing the third message.
+
+It must not overwrite valid existing values with null values from a new LLM extraction.
+
+## 11.6 Booking Validation
+
+The LLM extracts information, but Python validates it.
+
+We should never blindly trust information generated by an LLM.
+
+Validation requirements:
+
+Name:
+- Must not be empty.
+
+Email:
+- Must have a valid email format.
+- We can use Pydantic's EmailStr.
+
+Date:
+- Must be convertible into a valid date.
+- Must not be in the past.
+
+Time:
+- Must be convertible into a valid time.
+
+Confirmation:
+- The user must explicitly confirm the booking before it is persisted.
+
+We will use Python's datetime functionality and Pydantic validation.
+
+The distinction is important:
+
+The LLM extracts information.
+
+Python validates information.
+
+The backend controls whether a booking can be saved.
+
+## 11.7 Saving Booking Information
+
+Once the user confirms, the application saves the booking in PostgreSQL.
+
+After the database commit succeeds, the application returns:
+
+    {
+        "intent": "booking",
+        "booking_id": 1,
+        "status": "confirmed",
+        "message": "Your interview has been booked successfully."
+    }
+
+The application must only report success after the database operation succeeds.
+
+This assignment does not require:
+
+- Actual calendar integration.
+- Interviewer availability checking.
+- Email notifications.
+- Video meeting creation.
+
+We will not implement these features.
+
+---
+
+# 12. Intent Routing: RAG vs Booking
+
+The application has one conversational endpoint, but it must handle two types of requests.
+
+1. Questions about uploaded documents.
+2. Interview booking requests.
+
+We need an intent-routing mechanism.
+
+Example:
+
+| User Message | Intent |
+|---|---|
+| What services does the company provide? | RAG |
+| What is the leave policy? | RAG |
+| I want to book an interview. | Booking |
+| My email is ankit@example.com. | Booking continuation |
+| Can you explain the Java developer role? | RAG |
+
+## Intent Routing Workflow
+
+1. Receive the user message.
+2. Check Redis for an active booking state.
+3. If an active booking exists, process the message through the Booking Service.
+4. If no active booking exists, use Gemini to identify the user's intent.
+5. If intent is RAG, execute the RAG pipeline.
+6. If intent is booking, execute the Booking Service.
+
+This avoids treating messages such as "11 AM" as unrelated document questions when the user is already booking an interview.
+
+We do not need a separate agent framework or complex orchestration system.
+
+---
+
+# 13. Service Layer Responsibilities
+
+## 13.1 document_service.py
+
+This file handles the complete document ingestion workflow.
+
+Responsibilities:
+
+- Validate uploaded files.
+- Extract text from PDFs.
+- Extract text from TXT files.
+- Implement fixed-size chunking.
+- Implement recursive chunking.
+- Generate embeddings.
+- Store vectors in Qdrant.
+- Store metadata in PostgreSQL.
+- Coordinate document ingestion.
+
+## 13.2 rag_service.py
+
+This file handles conversational RAG.
+
+Responsibilities:
+
+- Retrieve conversation history from Redis.
+- Store new conversation messages.
+- Identify and contextualize follow-up questions.
+- Generate query embeddings.
+- Search Qdrant.
+- Retrieve relevant document chunks.
+- Construct RAG prompts.
+- Communicate with Gemini.
+- Generate final answers.
+- Coordinate booking intent routing through the Booking Service.
+
+## 13.3 booking_service.py
+
+This file handles interview booking logic.
+
+Responsibilities:
+
+- Identify booking requests.
+- Extract booking details using Gemini.
+- Merge newly extracted information with previous booking state.
+- Identify missing fields.
+- Validate booking information.
+- Maintain temporary booking state in Redis.
+- Request user confirmation.
+- Save confirmed bookings in PostgreSQL.
+- Clear temporary booking state after successful confirmation.
+
+The service should not directly trust arbitrary LLM output.
+
+---
+
+# 14. Database Design
+
+We will use a simple database design.
+
+There will be two PostgreSQL tables, one Qdrant collection and two Redis key patterns.
+
+## 14.1 PostgreSQL: Documents Table
+
+Table name: `documents`
+
+| Column | Type |
+|---|---|
+| id | Integer, Primary Key |
+| document_id | String, Unique |
+| filename | String |
+| file_type | String |
+| chunking_strategy | String |
+| total_chunks | Integer |
+| uploaded_at | DateTime |
+
+This table stores information about uploaded documents.
+
+It does not store embeddings.
+
+## 14.2 PostgreSQL: Bookings Table
+
+Table name: `bookings`
+
+| Column | Type |
+|---|---|
+| id | Integer, Primary Key |
+| name | String |
+| email | String |
+| interview_date | Date |
+| interview_time | Time |
+| created_at | DateTime |
+
+This table stores confirmed interview bookings.
+
+## 14.3 Qdrant Collection
+
+Collection name:
+
+`documents`
+
+Each point contains:
+
+- Unique point ID.
+- Embedding vector.
+- Document ID.
+- Filename.
+- Chunk index.
+- Original text.
+
+Example payload:
+
+    {
+        "document_id": "doc_123",
+        "filename": "company.pdf",
+        "chunk_index": 0,
+        "text": "Our company was established in 2015."
+    }
+
+The collection will use a 384-dimensional vector configuration corresponding to the selected Sentence Transformer model.
+
+## 14.4 Redis Keys
+
+Conversation history:
+
+`chat:{session_id}`
+
+Temporary booking information:
+
+`booking:{session_id}`
+
+The Redis keys will have appropriate expiration times.
+
+---
+
+# 15. Error Handling and Edge Cases
+
+A successful demonstration is not enough. The application should also handle common failures.
+
+| Situation | Expected Behaviour |
+|---|---|
+| User uploads DOCX | Reject unsupported format |
+| User uploads empty PDF | Return meaningful error |
+| User uploads very large file | Reject based on configured file-size limit |
+| PDF is password-protected | Return extraction error |
+| PDF contains no readable text | Return meaningful error |
+| Embedding generation fails | Do not mark ingestion successful |
+| Qdrant is unavailable | Return service error |
+| PostgreSQL insertion fails | Attempt to clean up inserted Qdrant points |
+| User asks unrelated question | Avoid inventing document facts |
+| No relevant chunks found | Explain that information is unavailable in uploaded documents |
+| Redis history is missing | Start a new conversation context |
+| Invalid email during booking | Ask user to correct it |
+| Booking date is in the past | Ask for another date |
+| User rejects confirmation | Do not save the booking |
+| PostgreSQL booking insertion fails | Do not report booking success |
+
+## Document Ingestion Failure Handling
+
+The ingestion sequence should be:
+
+1. Extract text.
+2. Chunk text.
+3. Generate embeddings.
+4. Store vectors in Qdrant.
+5. Save document metadata in PostgreSQL.
+6. Return success.
+
+We should avoid saving successful document metadata before vector storage has completed.
+
+If PostgreSQL storage fails after vectors have been inserted into Qdrant, the application should attempt to remove the inserted vectors.
+
+A distributed transaction system is unnecessary for this assignment. Basic error handling and cleanup are sufficient.
+
+---
+
+# 16. API Testing Using Postman
+
+The application will have no frontend.
+
+Postman will be used to test all API functionality.
+
+## Test A: Document Ingestion
+
+Method: POST
+
+URL:
+
+`http://localhost:8000/api/v1/documents/upload`
+
+Body type:
+
+`form-data`
+
+Parameters:
+
+| Key | Value | Type |
+|---|---|---|
+| file | company.pdf | File |
+| chunking_strategy | fixed | Text |
+
+Expected response:
+
+    {
+        "document_id": "doc_123",
+        "filename": "company.pdf",
+        "total_chunks": 25,
+        "chunking_strategy": "fixed",
+        "status": "success"
+    }
+
+Repeat the request using:
+
+`chunking_strategy = recursive`
+
+This demonstrates both chunking strategies.
+
+After uploading, verify:
+
+- Document metadata exists in PostgreSQL.
+- Document vectors exist in Qdrant.
+
+## Test B: Conversational RAG
+
+First request:
+
+    {
+        "session_id": "session_001",
+        "message": "What services does the company provide?"
+    }
+
+Second request:
+
+    {
+        "session_id": "session_001",
+        "message": "Which technologies do they use?"
+    }
+
+Third request:
+
+    {
+        "session_id": "session_001",
+        "message": "I want to book an interview."
+    }
+
+Continue the conversation until the booking is confirmed.
+
+This sequence demonstrates:
+
+- Document retrieval.
+- LLM answer generation.
+- Redis conversation memory.
+- Multi-turn conversations.
+- Intent detection.
+- Booking information extraction.
+- Booking confirmation.
+- PostgreSQL persistence.
+
+We should also test using a different session ID to verify that conversation histories are isolated.
+
+---
+
+# 17. Testing and Code Quality
+
+We will use Pytest and HTTPX for automated testing.
+
+The tests will cover:
+
+Document API:
+- Successful PDF upload.
+- Successful TXT upload.
+- Invalid file format.
+- Empty document.
+- Invalid chunking strategy.
+- Fixed-size chunking.
+- Recursive chunking.
+
+Chat API:
+- Successful question answering.
+- Missing session ID.
+- Conversation history retrieval.
+- Session isolation.
+- Follow-up question handling.
+- No relevant document context.
+
+Booking:
+- Booking intent detection.
+- Missing information.
+- Invalid email.
+- Invalid date.
+- Booking confirmation.
+- Booking cancellation.
+- Successful PostgreSQL persistence.
+
+External services can be mocked in unit tests where appropriate.
+
+The implementation should follow these practices:
+
+- Use Python type annotations.
+- Use Pydantic for request validation.
+- Use SQLAlchemy for relational database operations.
+- Use clear function and variable names.
+- Separate routes from business logic.
+- Handle exceptions properly.
+- Keep credentials in environment variables.
+- Avoid unnecessary code duplication.
+- Avoid large functions that perform unrelated operations.
+
+---
+
+# 18. Features Deliberately Outside the Scope
+
+This is an internship assignment, not a commercial AI platform.
+
+We will implement the specified requirements without introducing unnecessary complexity.
+
+| Feature | Include? | Reason |
+|---|---|---|
+| PDF ingestion | Yes | Explicit requirement |
+| TXT ingestion | Yes | Explicit requirement |
+| Fixed-size chunking | Yes | Explicit requirement |
+| Recursive chunking | Yes | Explicit requirement |
+| Embedding generation | Yes | Explicit requirement |
+| Qdrant vector storage | Yes | Explicit requirement |
+| PostgreSQL metadata | Yes | Explicit requirement |
+| Custom RAG | Yes | Explicit requirement |
+| Redis chat memory | Yes | Explicit requirement |
+| Multi-turn conversations | Yes | Explicit requirement |
+| Interview booking | Yes | Explicit requirement |
+| LLM information extraction | Yes | Explicit requirement |
+| Booking validation | Yes | Required for reliable booking |
+| Booking persistence | Yes | Explicit requirement |
+| User authentication | No | Not requested |
+| Frontend | No | Explicitly excluded |
+| OCR | No | Not requested |
+| Hybrid search | No | Not necessary |
+| Reranking models | No | Not necessary |
+| Multiple AI agents | No | Not necessary |
+| Kubernetes | No | Not necessary |
+| Calendar integration | No | Not requested |
+| Email notifications | No | Not requested |
+| Streaming responses | No | Not necessary |
+
+If the evaluator expects different users to have separate document access, authentication and document-level access control would become relevant. We will not introduce that requirement unless specified.
+
+---
+
+# 19. Development Roadmap
+
+Implementation will be divided into six phases.
+
+## Phase 1: Backend Foundation
+
+Tasks:
+
+- Set up Python virtual environment.
+- Install dependencies.
+- Configure `.env`.
+- Create Docker Compose configuration.
+- Start PostgreSQL.
+- Start Redis.
+- Start Qdrant.
+- Establish database connections.
+- Initialize FastAPI.
+- Create the health-check endpoint.
+
+Expected outcome:
+
+A working FastAPI application connected to all three storage systems.
+
+## Phase 2: Document Ingestion
+
+Tasks:
+
+- Implement PDF extraction.
+- Implement TXT extraction.
+- Implement fixed-size chunking.
+- Implement recursive chunking.
+- Load Sentence Transformer model.
+- Generate embeddings.
+- Store vectors in Qdrant.
+- Save document metadata in PostgreSQL.
+- Test document ingestion using Postman.
+
+Expected outcome:
+
+A working Document Ingestion API.
+
+## Phase 3: Basic RAG
+
+Tasks:
+
+- Accept user questions.
+- Generate query embeddings.
+- Search Qdrant.
+- Retrieve relevant document chunks.
+- Construct custom prompts.
+- Send context to Gemini.
+- Generate answers.
+- Handle questions without relevant document context.
+
+Expected outcome:
+
+A working document-based question-answering system.
+
+## Phase 4: Redis Conversational Memory
+
+Tasks:
+
+- Create session IDs.
+- Store conversation history.
+- Retrieve previous messages.
+- Handle follow-up questions.
+- Implement query contextualization.
+- Implement session expiration.
+- Limit conversation history.
+
+Expected outcome:
+
+A multi-turn conversational RAG system.
+
+## Phase 5: Interview Booking
+
+Tasks:
+
+- Identify booking intent.
+- Extract booking details through Gemini.
+- Maintain incomplete booking state in Redis.
+- Merge booking information across messages.
+- Validate name, email, date and time.
+- Request user confirmation.
+- Save confirmed bookings in PostgreSQL.
+- Clear temporary booking state.
+
+Expected outcome:
+
+A working conversational interview booking feature.
+
+## Phase 6: Testing and Delivery
+
+Tasks:
+
+- Test both APIs.
+- Test different chunking strategies.
+- Test RAG retrieval.
+- Test conversation memory.
+- Test booking workflows.
+- Write automated tests using Pytest.
+- Handle errors.
+- Complete README documentation.
+- Push the project to GitHub.
+
+Expected outcome:
+
+A complete and demonstrable internship assignment.
+
+---
+
+# 20. Concepts to Understand Before the Final Interview
+
+By the end of the project, we should be able to explain the following concepts.
+
+| Topic | Expected Understanding |
+|---|---|
+| Python | Functions, classes, exceptions, type hints |
+| FastAPI | Routing, request handling, dependencies, Pydantic |
+| REST APIs | HTTP methods, status codes, request and response formats |
+| SQLAlchemy | Models, sessions, queries, ORM |
+| PostgreSQL | Tables, primary keys, data persistence |
+| Redis | Key-value storage, lists, TTL, session management |
+| Embeddings | Text-to-vector conversion and semantic similarity |
+| Chunking | Fixed-size vs recursive chunking |
+| Sentence Transformers | Local embedding model |
+| Qdrant | Collections, points, vectors, payloads and similarity search |
+| RAG | Retrieval, context construction and generation |
+| Custom RAG | Implementing the pipeline without RetrievalQAChain |
+| Redis Memory | Multi-turn conversations and session isolation |
+| LLM Integration | Prompt construction and structured output |
+| Booking Extraction | Extracting structured fields from natural language |
+| Data Validation | Pydantic and Python datetime validation |
+| Docker | Running external services locally |
+
+---
+
+# 21. Final Project Definition
+
+The final application will be a modular FastAPI backend that allows users to upload PDF and TXT documents, process their contents using two selectable chunking strategies, generate embeddings and store them in Qdrant.
+
+Users will then be able to ask questions about uploaded documents through a conversational RAG API.
+
+The RAG pipeline will be implemented manually, using Sentence Transformers for embeddings, Qdrant for semantic retrieval, Gemini for answer generation and Redis for multi-turn conversation memory.
+
+The same conversational API will support interview booking through natural-language interaction.
+
+Gemini will identify booking intent and extract the required information:
+
+- Name.
+- Email.
+- Interview date.
+- Interview time.
+
+Python will validate the extracted information, Redis will maintain incomplete booking state, and PostgreSQL will store confirmed bookings.
+
+The application will expose only two primary REST APIs:
+
+1. `POST /api/v1/documents/upload`
+2. `POST /api/v1/chat`
+
+### Final Technology Stack
+
+- Python
+- FastAPI
+- PostgreSQL
+- SQLAlchemy
+- Qdrant
+- Redis
+- Sentence Transformers
+- Google Gemini
+- PyMuPDF
+- LangChain Text Splitters
+- Docker
+- Pytest
+- Postman
+
+### Final Architectural Scope
+
+- Approximately 12 application Python files.
+- Two primary REST APIs.
+- Three storage systems with separate responsibilities.
+- One embedding model.
+- One LLM provider.
+- Two chunking strategies.
+- One custom RAG pipeline.
+- One conversational booking workflow.
+
+The project will prioritize understanding, readability, proper separation of responsibilities, type annotations and reliable functionality.
+
+It will not introduce unnecessary frameworks, agents, deployment infrastructure or advanced AI features beyond the assignment requirements.
+
+**Development principle:** Build every required feature, understand how it works, test it properly and keep the implementation as simple as possible.
