@@ -55,5 +55,3 @@ class BookingState(BookingData):
     status: str = "collecting"
 
     model_config = ConfigDict(extra="ignore")
-
-
